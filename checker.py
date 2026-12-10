@@ -1,0 +1,174 @@
+"""Check short English support replies against a supplied policy."""
+
+import argparse
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import re
+import sys
+
+import numpy as np
+import onnxruntime as ort
+from huggingface_hub import hf_hub_download
+from huggingface_hub.errors import LocalEntryNotFoundError
+from tokenizers import Tokenizer
+
+
+ROOT = Path(__file__).resolve().parent
+MODEL = "cross-encoder/nli-deberta-v3-small"
+REVISION = "fa2804872c3b4bd748f38c0185cc85775361e735"
+# Require a clear model preference before asserting support or contradiction.
+DECISION_THRESHOLD = 0.80
+
+
+def model_file(filename):
+    options = dict(repo_id=MODEL, revision=REVISION, filename=filename,
+                   cache_dir=ROOT / ".model-cache")
+    try:
+        return hf_hub_download(**options, local_files_only=True)
+    except LocalEntryNotFoundError:
+        return hf_hub_download(**options)
+
+
+class EntailmentModel:
+    def __init__(self):
+        config = json.loads(Path(model_file("config.json")).read_text(encoding="utf-8"))
+        self.labels = config["id2label"]
+        self.max_tokens = config["max_position_embeddings"]
+        self.tokenizer = Tokenizer.from_file(model_file("tokenizer.json"))
+        self.tokenizer.no_truncation()
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        self.session = ort.InferenceSession(model_file("onnx/model.onnx"), options,
+                                            providers=["CPUExecutionProvider"])
+
+    def classify(self, passage, claim):
+        pair = self.tokenizer.encode(passage, claim)
+        if len(pair.ids) > self.max_tokens:
+            raise ValueError(f"Policy paragraph and claim exceed {self.max_tokens} tokens. "
+                             "Split the policy into shorter paragraphs or shorten the reply.")
+        fields = {"input_ids": pair.ids, "attention_mask": pair.attention_mask,
+                  "token_type_ids": pair.type_ids}
+        inputs = {item.name: np.array([fields[item.name]], dtype=np.int64)
+                  for item in self.session.get_inputs()}
+        logits = self.session.run(None, inputs)[0][0]
+        weights = np.exp(logits - logits.max())
+        best = int(logits.argmax())
+        return self.labels[str(best)], float(weights[best] / weights.sum())
+
+
+# Split clear independent clauses. Leave an ambiguous qualifier attached.
+COORDINATION = re.compile(
+    r",?\s+(?:and|but)\s+(?=(?:you|we|they|it|he|she|there)\s+|(?:[\w'-]+\s+){1,5}"
+    r"(?:am|is|are|was|were|can|could|may|must|will|shall|should|has|have|do|does)\b)",
+    re.IGNORECASE,
+)
+CONDITION = re.compile(r"\b(if|unless|when|until|provided|except)\b", re.IGNORECASE)
+QUALIFYING_SENTENCE = re.compile(
+    r"^(?:however|except|unless|only|but|this|that|these|those|it|they|otherwise)\b",
+    re.IGNORECASE,
+)
+
+
+def policy_passages(reference):
+    passages = []
+    for paragraph in re.split(r"\n\s*\n", reference.strip()):
+        sentences = re.split(r"(?<=[.!?])\s+", paragraph.strip())
+        if any(QUALIFYING_SENTENCE.match(s) for s in sentences[1:]):
+            passages.append(paragraph.strip())
+        else:
+            passages.extend(s for s in sentences if s)
+    return passages
+
+
+def extract_claims(answer):
+    claims = []
+    for sentence in re.split(r"(?<=[.!?])\s+|;\s*|\n\s*\n", answer.strip()):
+        sentence = " ".join(sentence.split())
+        if sentence:
+            prefix = ""
+            initial_condition = re.match(r"^((?:If|When|Unless)\b[^,]+,\s+)(.+)$",
+                                         sentence, re.IGNORECASE)
+            if initial_condition:
+                prefix, sentence = initial_condition.groups()
+            clauses = [sentence] if CONDITION.search(sentence) else COORDINATION.split(sentence)
+            # A short left fragment can be part of a compound subject, e.g. "Red
+            # and blue boxes are accepted." Keep it together if the split is unclear.
+            if any(len(part.split()) < 2 for part in clauses):
+                clauses = [sentence]
+            claims.extend(prefix + clause for clause in clauses)
+    return claims
+
+
+@dataclass
+class Finding:
+    claim: str
+    verdict: str
+    evidence: str = ""
+
+
+def check_claim(claim, passages, model):
+    evidence = {}
+    for passage in passages:
+        label, score = model.classify(passage, claim)
+        if label != "neutral" and score >= DECISION_THRESHOLD:
+            if label not in evidence or score > evidence[label][0]:
+                evidence[label] = (score, passage)
+    if len(evidence) == 2:
+        return Finding(claim, "unsupported", "Conflicting passages:\n"
+                       + "\n".join(item[1] for item in evidence.values()))
+    if "entailment" in evidence:
+        return Finding(claim, "supported", evidence["entailment"][1])
+    if "contradiction" in evidence:
+        return Finding(claim, "contradicted", evidence["contradiction"][1])
+    return Finding(claim, "unsupported")
+
+
+def check(reference, answer, model):
+    passages = policy_passages(reference)
+    claims = extract_claims(answer)
+    if not passages or not claims:
+        raise ValueError("The policy and the answer must both contain text.")
+    findings = [check_claim(claim, passages, model) for claim in claims]
+    passed = all(item.verdict == "supported" for item in findings)
+    return passed, findings
+
+
+def print_result(passed, findings):
+    print("PASS" if passed else "FAIL")
+    for item in findings:
+        print(f"  [{item.verdict}] {item.claim}")
+        if item.evidence:
+            print(f"    {item.evidence}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--demo", action="store_true", help="run the three bundled examples")
+    parser.add_argument("--reference", type=Path, help="UTF-8 policy file")
+    parser.add_argument("--answer", type=Path, help="UTF-8 reply file")
+    args = parser.parse_args()
+    if args.demo and (args.reference or args.answer):
+        parser.error("use --demo alone")
+    if not args.demo and not (args.reference and args.answer):
+        parser.error("supply --demo or both --reference and --answer")
+    try:
+        if args.demo:
+            data = json.loads((ROOT / "examples.json").read_text(encoding="utf-8"))
+            model = EntailmentModel()
+            print(f"Policy: {data['reference']}")
+            for example in data["examples"]:
+                print(f"\n{example['name']}")
+                print_result(*check(data["reference"], example["answer"], model))
+            return 0
+        reference = args.reference.read_text(encoding="utf-8-sig")
+        answer = args.answer.read_text(encoding="utf-8-sig")
+        passed, findings = check(reference, answer, EntailmentModel())
+        print_result(passed, findings)
+        return 0 if passed else 1
+    except (OSError, ValueError) as error:
+        parser.exit(2, f"Cannot check reply: {error}\n")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

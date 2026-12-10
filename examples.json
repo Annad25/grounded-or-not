@@ -1,0 +1,17 @@
+{
+  "reference": "Customers can move a parcel pickup to a different day by messaging the support team. Pickup is available on weekdays only.",
+  "examples": [
+    {
+      "name": "Supported paraphrase",
+      "answer": "You can message support to reschedule your parcel pickup."
+    },
+    {
+      "name": "Unsupported promise",
+      "answer": "The courier will provide a complimentary packing box."
+    },
+    {
+      "name": "Mixed reply",
+      "answer": "You can message support to reschedule your parcel pickup, and the courier will provide a complimentary packing box."
+    }
+  ]
+}

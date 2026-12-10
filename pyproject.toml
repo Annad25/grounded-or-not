@@ -1,0 +1,10 @@
+[project]
+name = "grounded-or-not"
+version = "0.1.0"
+requires-python = ">=3.10,<3.14"
+dependencies = [
+    "huggingface-hub==0.36.2",
+    "numpy>=1.26,<3",
+    "onnxruntime==1.23.2",
+    "tokenizers==0.22.2",
+]
