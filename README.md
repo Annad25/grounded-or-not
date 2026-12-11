@@ -2,26 +2,41 @@
 
 A local CLI checks each factual claim in a short English support reply against a supplied policy. The whole reply passes only when every claim is supported. A mixed reply fails, and the output identifies the promise that caused the failure.
 
-## Run
+[Try the live demo](https://annad25-grounded-or-not.streamlit.app/)
 
-With [uv](https://docs.astral.sh/uv/) installed, run the three original examples from this directory.
+## Run the demo
+
+With [uv](https://docs.astral.sh/uv/) installed, run this one command from the repository folder.
 
 ~~~sh
 uv run python checker.py --demo
 ~~~
 
-To open the interactive demo locally, run `uv run streamlit run streamlit_app.py`. It opens with the mixed reply ready to check.
+Expect **PASS, FAIL, FAIL**. The demo exits successfully after displaying all three examples. The first run installs dependencies and downloads about 577 MB of model files. Subsequent checks run locally on CPU and work offline.
 
-The first run installs the Python dependencies and downloads about 577 MB of pinned model files into the ignored `.model-cache` directory. Subsequent checks run locally on CPU and work offline. No API key is required.
-
-Use the following commands to check your own UTF-8 files and run the tests against the real model.
+Run the automated tests against the same model.
 
 ~~~sh
-uv run python checker.py --reference policy.txt --answer reply.txt
 uv run python -m unittest -v
 ~~~
 
-For a file check, exit code 0 means PASS and 1 means FAIL. Invalid input produces an error. The demo exits successfully after displaying all three outcomes.
+Expect three tests and `OK`. To open the Streamlit interface locally, run `uv run streamlit run streamlit_app.py`.
+
+## Check your own policy and reply
+
+Save each input in a separate UTF-8 text file. Pass the paths to `--reference` and `--answer`. A file check exits with code 0 for PASS and 1 for FAIL.
+
+For a runnable refund example, paste these three lines into **Windows Command Prompt (cmd.exe)** from the repository folder. The first two lines write sample files in your temporary folder.
+
+~~~bat
+>"%TEMP%\grounded-refund-policy.txt" echo We refund unopened items returned within 14 days of delivery. Opened items and late returns are ineligible for refunds.
+>"%TEMP%\grounded-refund-reply.txt" echo You can get a refund if you return an unopened item within 14 days of delivery.
+uv run python checker.py --reference "%TEMP%\grounded-refund-policy.txt" --answer "%TEMP%\grounded-refund-reply.txt"
+~~~
+
+Expect **PASS**. To check your own text, edit those files and rerun the last line, or replace the quoted paths with your own. If you already activated the project's virtual environment, `python checker.py` works in place of `uv run python checker.py`.
+
+Try removing “unopened” from the reply and rerunning it. The policy still requires that condition. In our test the checker incorrectly returned PASS.
 
 ## Example
 
