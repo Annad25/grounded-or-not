@@ -10,6 +10,8 @@ With [uv](https://docs.astral.sh/uv/) installed, run the three original examples
 uv run python checker.py --demo
 ~~~
 
+To open the interactive demo locally, run `uv run streamlit run streamlit_app.py`. It opens with the mixed reply ready to check.
+
 The first run installs the Python dependencies and downloads about 577 MB of pinned model files into the ignored `.model-cache` directory. Subsequent checks run locally on CPU and work offline. No API key is required.
 
 Use the following commands to check your own UTF-8 files and run the tests against the real model.
