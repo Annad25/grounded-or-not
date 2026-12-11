@@ -43,6 +43,47 @@ class GroundingTests(unittest.TestCase):
             "If the shop is closed, we will waive the fee.",
         ])
 
+    def test_refund_eligibility_and_necessary_conditions(self):
+        policy = ("We refund unopened items returned within 14 days of delivery. "
+                  "Opened items and late returns are ineligible for refunds.")
+        cases = [
+            ("You can get a refund if you return an item within 14 days of delivery.", "unsupported"),
+            ("You can get a refund if you return an unopened item.", "unsupported"),
+            ("If you return an item within 14 days of delivery, you can get a refund.", "unsupported"),
+            ("You can get a refund for an item returned within 14 days of delivery.", "unsupported"),
+            ("You can get a refund if you return an unopened item or return it within 14 days of delivery.", "unsupported"),
+            ("You can get a refund if you return an unopened item within 14 days of delivery.", "supported"),
+            ("An item must be unopened to qualify for a refund.", "supported"),
+            ("You can get a refund if you return an opened item within 14 days of delivery.", "contradicted"),
+        ]
+        for reply, expected in cases:
+            with self.subTest(reply=reply):
+                passed, [finding] = check(policy, reply, self.model)
+                self.assertEqual((passed, finding.verdict), (expected == "supported", expected))
+                self.assertTrue(finding.evidence)
+                self.assertIn(finding.evidence, policy)
+
+    def test_exchange_eligibility(self):
+        policy = "We offer exchanges when customers provide a receipt and the original packaging."
+        cases = [
+            ("You can get an exchange if you provide a receipt.", False),
+            ("You can get an exchange if you provide the original packaging.", False),
+            ("You can get an exchange if you provide both the original packaging and a receipt.", True),
+        ]
+        for reply, expected in cases:
+            with self.subTest(reply=reply):
+                self.assertEqual(check(policy, reply, self.model)[0], expected)
+
+    def test_prerequisites_alone_do_not_guarantee_an_exchange(self):
+        policy = "Exchanges require a receipt and original packaging."
+        for claim, expected in [
+            ("An exchange requires a receipt.", True),
+            ("You can get an exchange if you provide a receipt.", False),
+            ("You can get an exchange if you provide a receipt and original packaging.", False),
+        ]:
+            with self.subTest(claim=claim):
+                self.assertEqual(check(policy, claim, self.model)[0], expected)
+
 
 if __name__ == "__main__":
     unittest.main()

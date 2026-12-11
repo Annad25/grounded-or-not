@@ -108,15 +108,84 @@ class Finding:
     claim: str
     verdict: str
     evidence: str = ""
+    reason: str = ""
+
+
+def conditional_parts(text):
+    """Return (outcome, circumstances) for simple 'if/when' clauses."""
+    text = text.strip().rstrip(".!?")
+    leading = re.fullmatch(r"(?:if|when)\s+(.+?),\s*(.+)", text, re.I)
+    if leading:
+        return leading[2], leading[1]
+    parts = re.split(r"\s+(?:if|when)\s+", text, maxsplit=1, flags=re.I)
+    if len(parts) == 2:
+        return tuple(parts)
+    return text, ""
+
+
+def eligibility_conditions(claim, passage):
+    """Extract comparable conditions only for a positive refund/exchange offer."""
+    outcome, stated = conditional_parts(claim)
+    offer = re.search(r"\b(?:can (?:get|receive)|qualif(?:y|ies) for|eligible for|"
+                      r"will (?:get|receive)) (?:an? |the )?(refund|exchange)\b", outcome, re.I)
+    if not offer or re.search(r"\b(?:not|never|must|require[sd]?|only)\b", outcome, re.I):
+        return None
+    if not stated:
+        item_description = re.fullmatch(r"\s+for\s+(.+)", outcome[offer.end():], re.I)
+        if not item_description:
+            return None
+        stated = item_description[1]
+    benefit = offer[1].lower()
+    rule, required = conditional_parts(passage)
+    if required:
+        if not re.search(rf"\b{benefit}s?\b", rule, re.I):
+            return None
+    else:
+        # "We refund unopened items returned within 14 days" embeds the
+        # eligibility conditions in the description of qualifying items.
+        embedded = re.fullmatch(rf"we {benefit} (.*\b(?:items?|products?|orders?|purchases?)\b.*)",
+                                rule, re.I)
+        match = embedded or re.fullmatch(rf"{benefit}s require (.+)", rule, re.I)
+        if not match:
+            return None
+        required = match[1]
+    # Both conditional clauses describe the same hypothetical customer.
+    return tuple(re.sub(r"^you\b", "Customers", side, flags=re.I) for side in (stated, required))
+
+
+def conditions_hold(stated, required, model):
+    # Every alternative advertised by the reply must meet the policy.
+    for alternative in re.split(r"\s+or\s+", stated, flags=re.I):
+        label, score = model.classify(alternative, required)
+        if label != "entailment" or score < DECISION_THRESHOLD:
+            return False
+    return True
 
 
 def check_claim(claim, passages, model):
     evidence = {}
+    insufficient_rule = None
     for passage in passages:
         label, score = model.classify(passage, claim)
-        if label != "neutral" and score >= DECISION_THRESHOLD:
-            if label not in evidence or score > evidence[label][0]:
-                evidence[label] = (score, passage)
+        if label == "neutral" or score < DECISION_THRESHOLD:
+            continue
+        if label == "entailment":
+            conditions = eligibility_conditions(claim, passage)
+            if conditions:
+                if not conditions_hold(*conditions, model):
+                    insufficient_rule = Finding(
+                        claim, "unsupported", passage,
+                        "The reply's conditions do not establish eligibility under this rule.",
+                    )
+                    continue
+                if re.match(r"^(refunds|exchanges) require\b", passage, re.I):
+                    insufficient_rule = Finding(
+                        claim, "unsupported", passage,
+                        "This rule states prerequisites but does not guarantee eligibility.",
+                    )
+                    continue
+        if label not in evidence or score > evidence[label][0]:
+            evidence[label] = (score, passage)
     if len(evidence) == 2:
         return Finding(claim, "unsupported", "Conflicting passages:\n"
                        + "\n".join(item[1] for item in evidence.values()))
@@ -124,6 +193,8 @@ def check_claim(claim, passages, model):
         return Finding(claim, "supported", evidence["entailment"][1])
     if "contradiction" in evidence:
         return Finding(claim, "contradicted", evidence["contradiction"][1])
+    if insufficient_rule:
+        return insufficient_rule
     return Finding(claim, "unsupported")
 
 
@@ -150,6 +221,8 @@ def print_result(passed, findings):
     for number, item in enumerate(findings, 1):
         print(f"  Claim {number} [{item.verdict}]")
         print_wrapped(item.claim, indent="    ")
+        if item.reason:
+            print_wrapped(item.reason, indent="    ")
         if item.evidence:
             print_wrapped("Evidence: " + item.evidence, indent="    ")
 

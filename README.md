@@ -6,7 +6,7 @@ A local CLI checks each factual claim in a short English support reply against a
 
 ## Run the demo
 
-With [uv](https://docs.astral.sh/uv/) installed, run this one command from the repository folder.
+With [uv](https://docs.astral.sh/uv/) installed, run this one command from the repository folder in Command Prompt, PowerShell, or a Unix shell.
 
 ~~~sh
 uv run python checker.py --demo
@@ -20,7 +20,7 @@ Run the automated tests against the same model.
 uv run python -m unittest -v
 ~~~
 
-Expect three tests and `OK`. To open the Streamlit interface locally, run `uv run streamlit run streamlit_app.py`.
+Expect `OK`. To open the Streamlit interface locally, run `uv run streamlit run streamlit_app.py`.
 
 ## Check your own policy and reply
 
@@ -36,7 +36,7 @@ uv run python checker.py --reference "%TEMP%\grounded-refund-policy.txt" --answe
 
 Expect **PASS**. To check your own text, edit those files and rerun the last line, or replace the quoted paths with your own. If you already activated the project's virtual environment, `python checker.py` works in place of `uv run python checker.py`.
 
-Try removing “unopened” from the reply and rerunning it. The policy still requires that condition. In our test the checker incorrectly returned PASS.
+Remove “unopened” from the reply and rerun the last command. Expect **FAIL** because the reply promises a refund based on timing alone. Replace the reply with “An item must be unopened to qualify for a refund.” Expect **PASS** because it correctly states a prerequisite.
 
 ## Example
 
@@ -58,6 +58,8 @@ Reply verdict: FAIL (1/2 claims supported)
 The CLI splits replies into sentences and simple independent clauses. It checks each claim against each policy sentence with a pinned [DeBERTa natural language inference model](https://huggingface.co/cross-encoder/nli-deberta-v3-small). A paragraph stays together when a later sentence begins with a qualifier such as “However”. The policy is the premise and the claim is the hypothesis.
 
 An entailment or contradiction score of at least 0.80 earns the corresponding verdict and an exact evidence passage. The threshold is a conservative heuristic. Neutral results, low scores, and conflicting evidence yield **unsupported**. This means the checker could not establish the claim from the document. The checker rejects passage–claim pairs longer than the model's 512-token limit.
+
+For common refund and exchange promises, the checker also compares the circumstances described by the reply with the qualifying conditions in the policy passage. This second entailment check handles simple “if”, “when”, and “refund for an item” phrasing. Other sentence structures and rules assembled from multiple passages can still slip through.
 
 ## Where it breaks
 

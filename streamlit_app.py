@@ -40,6 +40,8 @@ if submitted:
                 with st.container(border=True):
                     st.markdown(f"**{item.verdict.capitalize()}**")
                     st.text(item.claim)
+                    if item.reason:
+                        st.caption(item.reason)
                     if item.evidence:
                         st.caption("Policy evidence")
                         st.text(item.evidence)
