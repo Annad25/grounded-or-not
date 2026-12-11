@@ -28,10 +28,14 @@ For a file check, exit code 0 means PASS and 1 means FAIL. Invalid input produce
 The policy lets customers reschedule a parcel pickup by messaging support. The mixed reply adds a promise about a packing box.
 
 ~~~text
-FAIL
-  [supported] You can message support to reschedule your parcel pickup
-    Customers can move a parcel pickup to a different day by messaging the support team.
-  [unsupported] the courier will provide a complimentary packing box.
+Example 3: Mixed reply
+Reply verdict: FAIL (1/2 claims supported)
+  Claim 1 [supported]
+    You can message support to reschedule your parcel pickup
+    Evidence: Customers can move a parcel pickup to a different day by
+    messaging the support team.
+  Claim 2 [unsupported]
+    the courier will provide a complimentary packing box.
 ~~~
 
 ## How it decides

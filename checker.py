@@ -5,7 +5,9 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+import shutil
 import sys
+import textwrap
 
 import numpy as np
 import onnxruntime as ort
@@ -16,13 +18,14 @@ from tokenizers import Tokenizer
 
 ROOT = Path(__file__).resolve().parent
 MODEL = "cross-encoder/nli-deberta-v3-small"
-REVISION = "fa2804872c3b4bd748f38c0185cc85775361e735"
+# Public Hugging Face commit that pins the weights, tokenizer and label mapping.
+MODEL_COMMIT = "fa2804872c3b4bd748f38c0185cc85775361e735"
 # Require a clear model preference before asserting support or contradiction.
 DECISION_THRESHOLD = 0.80
 
 
 def model_file(filename):
-    options = dict(repo_id=MODEL, revision=REVISION, filename=filename,
+    options = dict(repo_id=MODEL, revision=MODEL_COMMIT, filename=filename,
                    cache_dir=ROOT / ".model-cache")
     try:
         return hf_hub_download(**options, local_files_only=True)
@@ -134,12 +137,21 @@ def check(reference, answer, model):
     return passed, findings
 
 
+def print_wrapped(text, indent=""):
+    width = max(len(indent) + 1, min(88, shutil.get_terminal_size().columns - 1))
+    for line in text.splitlines():
+        print(textwrap.fill(line, width=width, initial_indent=indent, subsequent_indent=indent))
+
+
 def print_result(passed, findings):
-    print("PASS" if passed else "FAIL")
-    for item in findings:
-        print(f"  [{item.verdict}] {item.claim}")
+    verdict = "PASS" if passed else "FAIL"
+    supported = sum(item.verdict == "supported" for item in findings)
+    print(f"Reply verdict: {verdict} ({supported}/{len(findings)} claims supported)")
+    for number, item in enumerate(findings, 1):
+        print(f"  Claim {number} [{item.verdict}]")
+        print_wrapped(item.claim, indent="    ")
         if item.evidence:
-            print(f"    {item.evidence}")
+            print_wrapped("Evidence: " + item.evidence, indent="    ")
 
 
 def main():
@@ -156,9 +168,10 @@ def main():
         if args.demo:
             data = json.loads((ROOT / "examples.json").read_text(encoding="utf-8"))
             model = EntailmentModel()
-            print(f"Policy: {data['reference']}")
-            for example in data["examples"]:
-                print(f"\n{example['name']}")
+            print("Reference policy")
+            print_wrapped(data["reference"], indent="  ")
+            for number, example in enumerate(data["examples"], 1):
+                print(f"\nExample {number}: {example['name']}")
                 print_result(*check(data["reference"], example["answer"], model))
             return 0
         reference = args.reference.read_text(encoding="utf-8-sig")
